@@ -1,0 +1,65 @@
+@baseUrl = http://localhost:5080
+
+### Health
+GET {{baseUrl}}/health
+
+### Create a book and remember its response
+# @name createBook
+POST {{baseUrl}}/api/books
+Content-Type: application/json
+
+{
+  "isbn": "978-617-API-001",
+  "title": "Кобзар",
+  "author": "Тарас Шевченко",
+  "year": 2020,
+  "copies": 3
+}
+
+### Read the created book
+GET {{baseUrl}}/api/books/{{createBook.response.body.$.id}}
+
+### Replace the book
+PUT {{baseUrl}}/api/books/{{createBook.response.body.$.id}}
+Content-Type: application/json
+
+{
+  "isbn": "978-617-API-001",
+  "title": "Кобзар — оновлене видання",
+  "author": "Тарас Шевченко",
+  "year": 2021,
+  "copies": 2
+}
+
+### Invalid update returns 400 and errors.title
+PUT {{baseUrl}}/api/books/{{createBook.response.body.$.id}}
+Content-Type: application/json
+
+{
+  "isbn": "978-617-API-001",
+  "title": "",
+  "author": "Тарас Шевченко",
+  "year": 2021,
+  "copies": 2
+}
+
+### Filter, search and pagination
+GET {{baseUrl}}/api/books?author=Шевченко&search=Кобзар&page=1&pageSize=5
+
+### Invalid request returns 400
+POST {{baseUrl}}/api/books
+Content-Type: application/json
+
+{
+  "isbn": "",
+  "title": "",
+  "author": "",
+  "year": 0,
+  "copies": -1
+}
+
+### Delete returns 204
+DELETE {{baseUrl}}/api/books/{{createBook.response.body.$.id}}
+
+### The deleted book returns 404
+GET {{baseUrl}}/api/books/{{createBook.response.body.$.id}}

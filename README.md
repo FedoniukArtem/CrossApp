@@ -1,3 +1,122 @@
+# Лабораторна робота 10
+
+Minimal API бібліотеки розташований у src/Api. Команди виконуйте з CrossApp.
+
+```powershell
+dotnet run --project src/Api
+```
+
+Порт зафіксований у launchSettings.json. Відкрийте http://localhost:5080/scalar/v1, документ OpenAPI доступний за http://localhost:5080/openapi/v1.json. Обидва маршрути підключені лише в Development. Перевірка стану сервера — GET /health.
+
+## HTTP-контракт
+
+| Метод | Маршрут | Тіло | Успіх | Помилки |
+| --- | --- | --- | --- | --- |
+| GET | /api/books | параметри author, search, page, pageSize | 200, { items, total, page, pageSize } | 400 |
+| GET | /api/books/{id} | — | 200, BookResponse | 404 |
+| POST | /api/books | SaveBookRequest | 201, BookResponse та Location | 400, 409 |
+| PUT | /api/books/{id} | SaveBookRequest | 200, BookResponse | 400, 404, 409 |
+| DELETE | /api/books/{id} | — | 204 | 404, 409 |
+
+Ресурс books представляє видання. Copies — кількість окремих примірників у Core. ID видання береться з його першого примірника й зберігається при PUT. Внутрішні ID та стан виданих примірників зберігаються. API використовує той самий IBookStore, що й Cli. Для цілісного оновлення видання до контракту додано ReplaceAll, який атомарно замінює колекцію.
+
+Вхідні поля isbn, title та author обов’язкові. Межі довжини становлять 32, 200 і 120 символів відповідно. year має бути від 1 до наступного календарного року, copies — від 1 до 1000. Передавання неправильних числових типів і порожнього JSON дає 400. Словник errors використовує camelCase.
+
+PUT замінює дані видання. Повторний PUT із тими самими даними дає той самий стан. Повторний ISBN у POST або іншого видання в PUT дає 409. Зменшення кількості примірників зберігає всі відкриті видачі та основний ID. Видання з відкритими видачами не видаляється.
+
+## Перевірка через PowerShell
+
+В іншому терміналі виконайте повний цикл.
+
+```powershell
+$body = @{
+    isbn = "LAB10-BOOK-001"
+    title = "Кобзар"
+    author = "Тарас Шевченко"
+    year = 2020
+    copies = 3
+} | ConvertTo-Json
+
+$created = Invoke-RestMethod http://localhost:5080/api/books -Method Post -ContentType "application/json; charset=utf-8" -Body ([Text.Encoding]::UTF8.GetBytes($body))
+$id = $created.id
+Invoke-RestMethod "http://localhost:5080/api/books/$id"
+
+$body = @{
+    isbn = "LAB10-BOOK-001"
+    title = "Кобзар — оновлене видання"
+    author = "Тарас Шевченко"
+    year = 2021
+    copies = 2
+} | ConvertTo-Json
+Invoke-RestMethod "http://localhost:5080/api/books/$id" -Method Put -ContentType "application/json; charset=utf-8" -Body ([Text.Encoding]::UTF8.GetBytes($body))
+Invoke-WebRequest "http://localhost:5080/api/books/$id" -Method Delete
+curl.exe -i "http://localhost:5080/api/books/$id"
+```
+
+Останній GET повертає 404. Запити також зібрані у src/Api/Api.http. Запускайте їх по черзі, починаючи зі створення.
+
+## Приклади curl
+
+Для PowerShell JSON можна передати через стандартний ввід, щоб зберегти лапки.
+
+```powershell
+'{"isbn":"LAB10-CURL-001","title":"HTTP book","author":"Test Author","year":2020,"copies":2}' | curl.exe -i -X POST http://localhost:5080/api/books -H "Content-Type: application/json" --data-binary "@-"
+'{"isbn":"","title":"","author":"","year":0,"copies":-1}' | curl.exe -i -X POST http://localhost:5080/api/books -H "Content-Type: application/json" --data-binary "@-"
+curl.exe -i "http://localhost:5080/api/books?page=1&pageSize=5&search=HTTP"
+```
+
+Приклад для bash.
+
+```bash
+curl -i -X POST http://localhost:5080/api/books -H 'Content-Type: application/json' -d '{"isbn":"LAB10-CURL-002","title":"HTTP book","author":"Test Author","year":2020,"copies":2}'
+curl -i 'http://localhost:5080/api/books?author=Author&page=1&pageSize=5'
+```
+
+## Додаткові завдання
+
+1. Пагінація, author-фільтр і search працюють перед відбором сторінки. page має бути від 1, pageSize — від 1 до 100. Порядок визначається назвою та ID. Повертається загальна кількість відфільтрованих видань.
+2. SaveBookValidator використовує FluentValidation. BookValidationFilter підключено через AddEndpointFilter до POST і PUT.
+3. ApiExceptionHandler перетворює DomainException на 409, помилки JSON і зв’язування параметрів — на структуровані відповіді 400. Неочікувані помилки дають узагальнений ProblemDetails зі статусом 500. Подробиці записуються на сервері.
+4. tests/Api.Tests використовує WebApplicationFactory. Перевіряються Location, CRUD, валідація, пагінація, одночасні запити, Production, приховування внутрішніх помилок та файлове збереження.
+
+## DI та час життя
+
+IBookStore і BookCatalogService зареєстровані як Singleton. Dictionary сховища в пам’яті захищений lock. Усі операції каталогу в HTTP API проходять через спільний SemaphoreSlim сервісу, тому зміни кількох примірників узгоджені. Файловий варіант також обслуговується цим сервісом.
+
+Обробники отримують BookCatalogService параметром делегата, а сервіс отримує IBookStore через конструктор із DI. Статичного сховища немає. CancellationToken HTTP-запиту передається async-методам Core і перевіряється до зміни даних. Синхронний контракт збереження з №9 збережено, а асинхронні методи сервісу очікують доступ до спільного каталогу через WaitAsync.
+
+Події змін каталогу обробляє ILogger в Api. Core залишається незалежним від ASP.NET Core. DTO контракту Api відокремлені від BookCopy та DTO файлового збереження.
+
+## Файловий режим і Production
+
+За замовчуванням API має власне сховище в пам’яті з 8 виданнями та 18 примірниками. Дані цього режиму створюються заново після перезапуску.
+
+```powershell
+$env:CROSSAPP_Storage__UseFile = "true"
+dotnet run --project src/Api
+Remove-Item Env:CROSSAPP_Storage__UseFile
+```
+
+Файловий режим використовує Storage:DataPath та FileName з src/Api/appsettings.json, а також CROSSAPP_DATA_PATH. Відносний шлях рахується від збірки Api. Для спільного файлу з Cli задайте однаковий абсолютний шлях у налаштуваннях обох застосунків.
+
+Запуск Production без профілю launchSettings.
+
+```powershell
+$env:ASPNETCORE_ENVIRONMENT = "Production"
+dotnet run --project src/Api --no-launch-profile -- --urls http://localhost:5080
+Remove-Item Env:ASPNETCORE_ENVIRONMENT
+```
+
+## Перевірки
+
+```powershell
+dotnet build -m:1
+dotnet test -m:1
+dotnet run --project src/Cli -- report-sum
+```
+
+У рішенні проходять 57 сценаріїв — 40 Core.Tests та 17 Api.Tests. Залежності нових проєктів зафіксовані на перевірених версіях.
+
 # Лабораторна робота 9
 
 Команди виконуйте з каталогу CrossApp.

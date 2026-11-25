@@ -75,4 +75,16 @@ public sealed class FileBookStore(string path) : IBookStore
         Commit(next);
         return true;
     }
+
+    public void ReplaceAll(IEnumerable<BookCopy> items)
+    {
+        var next = new Dictionary<string, BookCopy>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in items)
+        {
+            if (!next.TryAdd(item.Id, item))
+                throw new DomainException($"Повторюваний ID примірника: {item.Id}");
+        }
+        Commit(next);
+        _loaded = true;
+    }
 }

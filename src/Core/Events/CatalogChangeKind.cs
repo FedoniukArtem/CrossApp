@@ -4,5 +4,7 @@ public enum CatalogChangeKind
 {
     BookAdded,
     CopyIssued,
-    CopyReturned
+    CopyReturned,
+    BookUpdated,
+    BookRemoved
 }

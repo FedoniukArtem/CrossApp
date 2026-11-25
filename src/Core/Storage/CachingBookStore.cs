@@ -42,4 +42,10 @@ public sealed class CachingBookStore(IBookStore innerStore) : IBookStore
         if (removed) _cache = null;
         return removed;
     }
+
+    public void ReplaceAll(IEnumerable<BookCopy> items)
+    {
+        _inner.ReplaceAll(items);
+        _cache = null;
+    }
 }

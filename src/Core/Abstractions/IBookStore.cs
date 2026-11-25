@@ -10,4 +10,5 @@ public interface IBookStore
     void Add(BookCopy item);
     void Update(BookCopy item);
     bool Remove(string id);
+    void ReplaceAll(IEnumerable<BookCopy> items);
 }
