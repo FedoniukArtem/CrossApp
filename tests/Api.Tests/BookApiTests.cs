@@ -8,6 +8,8 @@ using Core.Domain;
 using Core.Storage;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Xunit;
@@ -221,6 +223,54 @@ public sealed class BookApiTests
                 services.RemoveAll<IBookStore>();
                 services.AddSingleton<IBookStore>(store ?? new InMemoryBookStore());
             });
+        }
+    }
+
+    [Fact]
+    public async Task Sqlite_PreservesBookAndCopiesAfterRestartAndDeletesCopiesWithBook()
+    {
+        string path = Path.Combine(Path.GetTempPath(), "crossapp-" + Guid.NewGuid().ToString("N") + ".db");
+        string connectionString = new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString();
+
+        using var template = new WebApplicationFactory<Program>();
+        WebApplicationFactory<Program> NewHost() => template.WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Development");
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
+                new Dictionary<string, string?> { ["ConnectionStrings:AppDb"] = connectionString }));
+        });
+
+        try
+        {
+            Uri location;
+            await using (var first = NewHost())
+            {
+                using var client = first.CreateClient();
+                var created = await client.PostAsJsonAsync("/api/books", Book());
+                Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+                location = created.Headers.Location!;
+                var duplicate = await client.PostAsJsonAsync("/api/books", Book("isbn-test"));
+                Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+                var update = await client.PutAsJsonAsync(location, Book("ISBN-UPDATED") with { Copies = 2 });
+                Assert.Equal(HttpStatusCode.OK, update.StatusCode);
+            }
+
+            await using var second = NewHost();
+            using var secondClient = second.CreateClient();
+            var saved = await secondClient.GetFromJsonAsync<BookResponse>(location);
+            Assert.Equal("ISBN-UPDATED", saved!.Isbn);
+            Assert.Equal(2, saved.Copies);
+            Assert.Equal(HttpStatusCode.NoContent, (await secondClient.DeleteAsync(location)).StatusCode);
+
+            using var db = new SqliteConnection(connectionString);
+            db.Open();
+            using var command = db.CreateCommand();
+            command.CommandText = "SELECT COUNT(*) FROM Copies";
+            Assert.Equal(0L, command.ExecuteScalar());
+        }
+        finally
+        {
+            File.Delete(path);
         }
     }
 

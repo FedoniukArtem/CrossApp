@@ -2,13 +2,14 @@ using Api.Contracts;
 using Api.Endpoints;
 using Api.Errors;
 using Api.Validation;
-using Core;
 using Core.Abstractions;
-using Core.Configuration;
 using Core.Services;
-using Core.Storage;
 using FluentValidation;
+using Infrastructure;
+using Infrastructure.Persistence;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 using Scalar.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -20,17 +21,23 @@ builder.Services.Configure<RouteHandlerOptions>(options => options.ThrowOnBadReq
 builder.Services.ConfigureHttpJsonOptions(options =>
     options.SerializerOptions.NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.Strict);
 builder.Services.AddSingleton<IValidator<SaveBookRequest>, SaveBookValidator>();
-builder.Services.AddSingleton<IBookStore>(_ =>
+builder.Services.AddDbContext<AppDbContext>((services, options) =>
 {
-    if (!builder.Configuration.GetValue<bool>("Storage:UseFile"))
-        return new InMemoryBookStore(SampleData.Books());
-    var storage = builder.Configuration.GetSection("Storage").Get<StorageOptions>() ?? new StorageOptions();
-    storage.DataPath = Environment.GetEnvironmentVariable("CROSSAPP_DATA_PATH") ?? storage.DataPath;
-    return new FileBookStore(storage.ResolveFullPath(AppContext.BaseDirectory));
+    var configuration = services.GetRequiredService<IConfiguration>();
+    var environment = services.GetRequiredService<IWebHostEnvironment>();
+    var connection = new SqliteConnectionStringBuilder(configuration.GetConnectionString("AppDb")
+        ?? "Data Source=data/app.db");
+    connection.DataSource = Path.GetFullPath(connection.DataSource, environment.ContentRootPath);
+    Directory.CreateDirectory(Path.GetDirectoryName(connection.DataSource)!);
+    connection.ForeignKeys = true;
+    options.UseSqlite(connection.ConnectionString);
 });
-builder.Services.AddSingleton(provider =>
+builder.Services.AddSingleton(_ => new SemaphoreSlim(1, 1));
+builder.Services.AddScoped<IBookStore, EfBookStore>();
+builder.Services.AddScoped(provider =>
 {
-    var catalog = new BookCatalogService(provider.GetRequiredService<IBookStore>());
+    var catalog = new BookCatalogService(provider.GetRequiredService<IBookStore>(),
+        provider.GetRequiredService<SemaphoreSlim>());
     var logger = provider.GetRequiredService<ILogger<BookCatalogService>>();
     catalog.Changed += (_, change) => logger.LogInformation(
         "{Kind}: {Id} {Title}", change.Kind, change.CopyId, change.Title);
@@ -42,6 +49,11 @@ app.UseExceptionHandler();
 app.UseStatusCodePages();
 if (app.Environment.IsDevelopment())
 {
+    using (var scope = app.Services.CreateScope())
+    {
+        if (scope.ServiceProvider.GetRequiredService<IBookStore>() is EfBookStore)
+            await scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.MigrateAsync();
+    }
     app.MapOpenApi();
     app.MapScalarApiReference(options => options.WithTitle("CrossApp Library API"));
 }

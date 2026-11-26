@@ -1,3 +1,28 @@
+# Лабораторна робота 11
+
+API бібліотеки використовує EF Core і SQLite. Таблиця `Books` містить видання, а `Copies` містить окремі примірники та їхній стан видачі. `Copies.BookId` посилається на `Books.Id`. Видалення видання каскадно видаляє його примірники. Порівняння ISBN ігнорує регістр, а унікальний індекс у SQLite захищає від повторного ISBN.
+
+Запускайте команди з кореня проєкту.
+
+```powershell
+dotnet tool restore
+dotnet ef migrations list --project src/Infrastructure --startup-project src/Api
+dotnet ef database update --project src/Infrastructure --startup-project src/Api
+dotnet run --project src/Api
+```
+
+`ConnectionStrings:AppDb` має значення `Data Source=data/app.db`. Відносний шлях рахується від `ContentRootPath` API, тому за звичайного запуску з проєкту файл лежить у `src/Api/data/app.db`. Шлях можна перевизначити через `CROSSAPP_ConnectionStrings__AppDb`. Початкова міграція створює порожній каталог. У Development API застосовує міграції під час запуску. У Production застосуйте їх командою `database update` перед запуском.
+
+Для перевірки відкрийте Scalar, виконайте POST, збережіть ID, зупиніть API через Ctrl+C і запустіть знову. GET за тим самим ID поверне збережене видання.
+
+```powershell
+sqlite3 src/Api/data/app.db ".tables"
+sqlite3 src/Api/data/app.db "SELECT b.Isbn, b.Title, c.Id, c.IsIssued FROM Books b JOIN Copies c ON c.BookId = b.Id;"
+dotnet test
+```
+
+Щоб скинути демонстраційну базу, зупиніть API, створіть резервну копію потрібних даних, виконайте `dotnet ef database drop --project src/Infrastructure --startup-project src/Api` і повторіть `database update`. Файли міграцій зберігаються разом з кодом. Файли SQLite ігнорує Git.
+
 # Лабораторна робота 10
 
 Minimal API бібліотеки розташований у src/Api. Команди виконуйте з CrossApp.

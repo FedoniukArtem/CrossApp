@@ -482,6 +482,9 @@ $RECYCLE.BIN/
 *.swp
 
 # Runtime data and local secrets
+*.db
+*.db-shm
+*.db-wal
 /data/
 **/secrets.json
 *.tmp

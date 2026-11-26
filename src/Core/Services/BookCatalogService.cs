@@ -5,9 +5,9 @@ using Core.Events;
 
 namespace Core.Services;
 
-public sealed class BookCatalogService(IBookStore store) : IDisposable
+public sealed class BookCatalogService(IBookStore store, SemaphoreSlim? sharedGate = null) : IDisposable
 {
-    private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly SemaphoreSlim _gate = sharedGate ?? new(1, 1);
     public event EventHandler<CatalogChangedEventArgs>? Changed;
 
     public Task<IReadOnlyList<CatalogBookDto>> ListAsync(CancellationToken ct = default) =>
@@ -111,5 +111,8 @@ public sealed class BookCatalogService(IBookStore store) : IDisposable
     private void Notify(CatalogChangeKind kind, BookCopy book) =>
         Changed?.Invoke(this, new CatalogChangedEventArgs(kind, book.Id, title: book.Title));
 
-    public void Dispose() => _gate.Dispose();
+    public void Dispose()
+    {
+        if (sharedGate is null) _gate.Dispose();
+    }
 }
