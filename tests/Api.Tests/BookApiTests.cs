@@ -2,7 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
-using Api.Contracts;
+using Contracts;
 using Core.Abstractions;
 using Core.Domain;
 using Core.Storage;
@@ -108,10 +108,35 @@ public sealed class BookApiTests
         var second = await client.GetFromJsonAsync<BookPage>("/api/books?author=" + Uri.EscapeDataString("автор") +
             "&page=2&pageSize=1");
         Assert.Equal(2, first!.Total);
+        var descending = await client.GetFromJsonAsync<BookPage>("/api/books?sort=title-desc&pageSize=1");
+        Assert.Equal("Книга Б", Assert.Single(descending!.Items).Title);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/api/books?sort=unknown")).StatusCode);
         Assert.Single(first.Items);
         Assert.NotEqual(first.Items[0].Id, Assert.Single(second!.Items).Id);
         Assert.Empty((await client.GetFromJsonAsync<BookPage>("/api/books?page=2147483647&pageSize=100"))!.Items);
         Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/api/books?page=0&pageSize=101")).StatusCode);
+    }
+
+    [Fact]
+    public async Task CorsPreflight_AllowsOnlyConfiguredWebOrigin()
+    {
+        await using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        using var accepted = await PreflightAsync("http://localhost:5090");
+        Assert.Equal(HttpStatusCode.NoContent, accepted.StatusCode);
+        Assert.Equal("http://localhost:5090", Assert.Single(accepted.Headers.GetValues("Access-Control-Allow-Origin")));
+
+        using var other = await PreflightAsync("http://localhost:5091");
+        Assert.False(other.Headers.Contains("Access-Control-Allow-Origin"));
+
+        async Task<HttpResponseMessage> PreflightAsync(string origin)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Options, "/api/books/any-id");
+            request.Headers.Add("Origin", origin);
+            request.Headers.Add("Access-Control-Request-Method", "PUT");
+            request.Headers.Add("Access-Control-Request-Headers", "content-type");
+            return await client.SendAsync(request);
+        }
     }
 
     [Fact]

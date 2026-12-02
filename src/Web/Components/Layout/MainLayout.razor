@@ -1,0 +1,17 @@
+﻿@inherits LayoutComponentBase
+
+<header class="site-header">
+    <div class="site-header-inner">
+        <a href="/books" class="brand"><span class="brand-mark" aria-hidden="true">▤</span> Бібліотека</a>
+        <nav aria-label="Основна навігація"><NavLink href="/books">Каталог</NavLink></nav>
+    </div>
+</header>
+<main class="workspace">
+    @Body
+</main>
+
+<div id="blazor-error-ui" data-nosnippet>
+    Сталася неочікувана помилка.
+    <a href="" class="reload">Оновити сторінку</a>
+    <button type="button" class="dismiss" aria-label="Закрити">×</button>
+</div>

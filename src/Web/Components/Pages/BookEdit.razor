@@ -1,0 +1,169 @@
+@page "/books/new"
+@page "/books/{Id}/edit"
+@implements IDisposable
+@inject BooksApiClient Api
+@inject NavigationManager Navigation
+
+<PageTitle>@Heading — Бібліотека</PageTitle>
+
+<a class="back-link" href="/books">← До каталогу</a>
+<div class="page-heading"><h1>@Heading</h1></div>
+
+@if (loading)
+{
+    <p class="panel state" role="status">Завантаження видання…</p>
+}
+else if (editContext is null)
+{
+    <p class="panel state" role="alert">@error</p>
+}
+else
+{
+    <EditForm EditContext="editContext" OnSubmit="SaveAsync" class="panel editor">
+        <DataAnnotationsValidator />
+        @if (error is not null)
+        {
+            <p class="notice error" role="alert">@error</p>
+        }
+        <fieldset disabled="@saving">
+            <div class="field wide">
+                <label for="title">Назва видання</label>
+                <InputText id="title" @bind-Value="form.Title" />
+                <ValidationMessage For="() => form.Title" />
+            </div>
+            <div class="field wide">
+                <label for="author">Автор</label>
+                <InputText id="author" @bind-Value="form.Author" />
+                <ValidationMessage For="() => form.Author" />
+            </div>
+            <div class="field">
+                <label for="isbn">ISBN</label>
+                <InputText id="isbn" @bind-Value="form.Isbn" />
+                <ValidationMessage For="() => form.Isbn" />
+            </div>
+            <div class="field">
+                <label for="year">Рік видання</label>
+                <InputNumber id="year" @bind-Value="form.Year" ParsingErrorMessage="Введіть ціле число." />
+                <ValidationMessage For="() => form.Year" />
+            </div>
+            <div class="field">
+                <label for="copies">Кількість примірників</label>
+                <InputNumber id="copies" @bind-Value="form.Copies" ParsingErrorMessage="Введіть ціле число." />
+                <ValidationMessage For="() => form.Copies" />
+            </div>
+        </fieldset>
+        <div class="editor-actions">
+            <button class="button primary" type="submit" disabled="@saving">@(saving ? "Збереження…" : "Зберегти видання")</button>
+            <a class="button secondary" href="/books">Скасувати</a>
+        </div>
+    </EditForm>
+}
+
+@code {
+    [Parameter] public string? Id { get; set; }
+
+    private CancellationTokenSource? requests;
+    private BookForm form = new();
+    private EditContext? editContext;
+    private ValidationMessageStore? serverMessages;
+    private string? error;
+    private bool loading, saving;
+    private string Heading => Id is null ? "Нове видання" : "Редагування видання";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        Dispose();
+        requests = new();
+        var ct = requests.Token;
+        editContext = null;
+        error = null;
+        saving = false;
+        loading = Id is not null;
+        try
+        {
+            if (Id is null)
+            {
+                SetForm(new BookForm());
+                return;
+            }
+
+            var result = await Api.FindAsync(Id, ct);
+            if (ct.IsCancellationRequested) return;
+            if (result.Data is { } book) SetForm(BookForm.From(book));
+            else error = result.Message;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        finally
+        {
+            if (!ct.IsCancellationRequested) loading = false;
+        }
+    }
+
+    private void SetForm(BookForm model)
+    {
+        form = model;
+        editContext = new EditContext(form);
+        serverMessages = new ValidationMessageStore(editContext);
+        editContext.OnFieldChanged += ClearFieldError;
+    }
+
+    private void ClearFieldError(object? sender, FieldChangedEventArgs args)
+    {
+        serverMessages!.Clear(args.FieldIdentifier);
+        editContext!.NotifyValidationStateChanged();
+    }
+
+    private async Task SaveAsync(EditContext context)
+    {
+        if (saving) return;
+        error = null;
+        serverMessages!.Clear();
+        if (!context.Validate()) return;
+
+        saving = true;
+        var ct = requests!.Token;
+        try
+        {
+            var result = await Api.SaveAsync(Id, form.ToRequest(), ct);
+            if (ct.IsCancellationRequested) return;
+            if (result.Ok)
+            {
+                Navigation.NavigateTo("/books");
+                return;
+            }
+
+            var generalErrors = new List<string>();
+            foreach (var (key, messages) in result.Errors ?? [])
+            {
+                var field = key.ToLowerInvariant() switch
+                {
+                    "isbn" => nameof(BookForm.Isbn),
+                    "title" => nameof(BookForm.Title),
+                    "author" => nameof(BookForm.Author),
+                    "year" => nameof(BookForm.Year),
+                    "copies" => nameof(BookForm.Copies),
+                    _ => null
+                };
+                if (field is null) generalErrors.AddRange(messages);
+                else serverMessages.Add(context.Field(field), messages);
+            }
+
+            error = result.Errors is { Count: > 0 } ? "Дані не пройшли перевірку API." : result.Message;
+            if (generalErrors.Count > 0) error += " " + string.Join(" ", generalErrors);
+            context.NotifyValidationStateChanged();
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        finally
+        {
+            if (!ct.IsCancellationRequested) saving = false;
+        }
+    }
+
+    public void Dispose()
+    {
+        if (editContext is not null) editContext.OnFieldChanged -= ClearFieldError;
+        requests?.Cancel();
+        requests?.Dispose();
+        requests = null;
+    }
+}

@@ -1,0 +1,209 @@
+@page "/"
+@page "/books"
+@implements IDisposable
+@inject BooksApiClient Api
+
+<PageTitle>Каталог видань — Бібліотека</PageTitle>
+
+<div class="page-heading">
+    <h1>Каталог видань</h1>
+    <a class="button primary" href="/books/new"><span aria-hidden="true">＋</span> Додати видання</a>
+</div>
+
+<section class="panel" aria-label="Каталог видань">
+    <form class="filters" @onsubmit="ApplyAsync" @onsubmit:preventDefault>
+        <div class="field">
+            <label for="search">Пошук</label>
+            <input id="search" type="search" placeholder="Назва, ISBN або автор" @bind="search" />
+        </div>
+        <div class="field">
+            <label for="author-filter">Автор</label>
+            <input id="author-filter" type="search" placeholder="Ім’я або прізвище" @bind="author" />
+        </div>
+        <div class="field">
+            <label for="sort">Сортування</label>
+            <select id="sort" @bind="sort">
+                <option value="title">Назва від А до Я</option>
+                <option value="title-desc">Назва від Я до А</option>
+                <option value="year-desc">Спочатку новіші</option>
+                <option value="copies-desc">Більше примірників</option>
+            </select>
+        </div>
+        <button class="button primary" type="submit" disabled="@deleting">Застосувати</button>
+        <button class="button secondary" type="button" @onclick="ResetAsync" disabled="@deleting">Скинути</button>
+    </form>
+
+    @if (pendingDelete is { } target)
+    {
+        <div class="confirmation" role="group" aria-label="Підтвердження видалення">
+            <div><strong>Видалити «@target.Title»?</strong><p>Видання та його примірники буде вилучено з каталогу.</p></div>
+            <button type="button" class="button secondary" @onclick="CancelDelete" disabled="@deleting">Скасувати</button>
+            <button type="button" class="button danger" @onclick="DeleteAsync" disabled="@deleting">Підтвердити видалення</button>
+        </div>
+    }
+    @if (deleteError is not null)
+    {
+        <p class="notice error" role="alert">@deleteError</p>
+    }
+    @if (loading)
+    {
+        <p class="state" role="status">Завантаження видань…</p>
+    }
+    else if (error is not null)
+    {
+        <div class="state" role="alert">
+            <p>@error</p>
+            <button type="button" class="button secondary" @onclick="ReloadAsync">Спробувати ще раз</button>
+        </div>
+    }
+    else if (catalog is { } page)
+    {
+        @if (page.Items.Count == 0)
+        {
+            <p class="state" role="status">@(activeAuthor.Length + activeSearch.Length == 0 ? "У каталозі ще немає видань." : "За цими фільтрами видань не знайдено.")</p>
+        }
+        else
+        {
+            <div class="table-scroll">
+                <table>
+                    <thead>
+                        <tr><th scope="col">Видання</th><th scope="col">Автор</th><th scope="col">Рік</th><th scope="col">Примірники</th><th scope="col">Дії</th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var book in page.Items)
+                        {
+                            <tr @key="book.Id">
+                                <td><strong>@book.Title</strong><span class="isbn">@book.Isbn</span></td>
+                                <td>@(book.Author ?? "—")</td>
+                                <td>@(book.Year > 0 ? book.Year.ToString() : "—")</td>
+                                <td><span class="quantity">@book.Copies</span></td>
+                                <td class="row-actions">
+                                    <a href="@($"/books/{Uri.EscapeDataString(book.Id)}/edit")" class="text-action">Редагувати</a>
+                                    <button type="button" class="text-action remove" disabled="@deleting"
+                                            @onclick="() => AskDelete(book)">Видалити</button>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            <div class="table-footer">
+                <span>Усього видань: <strong>@(page.Total)</strong></span>
+                <nav class="pagination" aria-label="Сторінки каталогу">
+                    <button class="button secondary" disabled="@(page.Page <= 1 || deleting)" @onclick="PreviousAsync">Назад</button>
+                    <span>@(page.Page) / @PageCount(page)</span>
+                    <button class="button secondary" disabled="@(page.Page >= PageCount(page) || deleting)" @onclick="NextAsync">Далі</button>
+                </nav>
+            </div>
+        }
+    }
+</section>
+
+@code {
+    private readonly CancellationTokenSource lifetime = new();
+    private CancellationTokenSource? listRequest;
+    private BookPage? catalog;
+    private BookResponse? pendingDelete;
+    private string author = "", search = "", sort = "title";
+    private string activeAuthor = "", activeSearch = "", activeSort = "title";
+    private string? error, deleteError;
+    private bool loading = true, deleting;
+
+    protected override Task OnInitializedAsync() => LoadAsync(1);
+
+    private async Task ApplyAsync()
+    {
+        activeAuthor = author.Trim();
+        activeSearch = search.Trim();
+        activeSort = sort;
+        CancelDelete();
+        await LoadAsync(1);
+    }
+
+    private Task ResetAsync()
+    {
+        author = search = "";
+        sort = "title";
+        return ApplyAsync();
+    }
+
+    private Task PreviousAsync() => LoadAsync(catalog!.Page - 1);
+    private Task NextAsync() => LoadAsync(catalog!.Page + 1);
+    private Task ReloadAsync() => LoadAsync(catalog?.Page ?? 1);
+
+    private static int PageCount(BookPage page) =>
+        Math.Max(1, (int)Math.Ceiling((double)page.Total / page.PageSize));
+
+    private async Task LoadAsync(int page)
+    {
+        listRequest?.Cancel();
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        listRequest = request;
+        loading = true;
+        error = null;
+        try
+        {
+            var result = await Api.ListAsync(activeAuthor, activeSearch, activeSort, page, request.Token);
+            if (request.IsCancellationRequested) return;
+            if (result.Data is { Items.Count: 0, Total: > 0 } lastPage && page > PageCount(lastPage))
+                result = await Api.ListAsync(activeAuthor, activeSearch, activeSort, PageCount(lastPage), request.Token);
+
+            if (!request.IsCancellationRequested)
+            {
+                catalog = result.Data;
+                error = result.Message;
+            }
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+        finally
+        {
+            if (ReferenceEquals(listRequest, request))
+            {
+                listRequest = null;
+                loading = false;
+            }
+        }
+    }
+
+    private void AskDelete(BookResponse book)
+    {
+        deleteError = null;
+        pendingDelete = book;
+    }
+
+    private void CancelDelete()
+    {
+        pendingDelete = null;
+        deleteError = null;
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (pendingDelete is not { } book || deleting) return;
+        deleting = true;
+        deleteError = null;
+        var token = lifetime.Token;
+        try
+        {
+            var result = await Api.DeleteAsync(book.Id, token);
+            if (token.IsCancellationRequested) return;
+            if (result.Ok)
+            {
+                pendingDelete = null;
+                await ReloadAsync();
+            }
+            else
+            {
+                deleteError = result.Message;
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        finally { deleting = false; }
+    }
+
+    public void Dispose()
+    {
+        lifetime.Cancel();
+        lifetime.Dispose();
+    }
+}

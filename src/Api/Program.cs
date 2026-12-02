@@ -1,7 +1,7 @@
-using Api.Contracts;
 using Api.Endpoints;
 using Api.Errors;
 using Api.Validation;
+using Contracts;
 using Core.Abstractions;
 using Core.Services;
 using FluentValidation;
@@ -14,6 +14,10 @@ using Scalar.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Configuration.AddEnvironmentVariables("CROSSAPP_").AddCommandLine(args);
+var webOrigin = builder.Configuration["Cors:WebOrigin"]
+    ?? throw new InvalidOperationException("Не задано Cors:WebOrigin.");
+builder.Services.AddCors(options => options.AddPolicy("Web", policy =>
+    policy.WithOrigins(webOrigin).AllowAnyHeader().AllowAnyMethod()));
 builder.Services.AddOpenApi();
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<ApiExceptionHandler>();
@@ -47,6 +51,7 @@ builder.Services.AddScoped(provider =>
 var app = builder.Build();
 app.UseExceptionHandler();
 app.UseStatusCodePages();
+app.UseCors("Web");
 if (app.Environment.IsDevelopment())
 {
     using (var scope = app.Services.CreateScope())
